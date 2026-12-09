@@ -56,10 +56,34 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Run Trac performance checks
+      - name: Run performance-indexers only (fresh)
         env:
           INDEXER: ${{ matrix.indexer }}
           INDEXERS: ${{ inputs.indexers }}
         run: |
           echo "Dispatching indexer $INDEXER of $INDEXERS"
-          npm run test:performance
+          mkdir -p .tmp
+          data="$(mktemp -d "$PWD/.tmp/performance.XXXXXX")"
+          export AGENT_HUB_HOME="$data"
+          echo "Fresh data folder: $data"
+          cleanup() {
+            node bin/lab.mjs stop --data "$data" || true
+          }
+          trap cleanup EXIT
+          node bin/lab.mjs start --data "$data"
+          node bin/lab.mjs mission run performance-indexers --data "$data"
+          result=""
+          for attempt in $(seq 1 120); do
+            result="$(node bin/lab.mjs performance results --data "$data")"
+            echo "$result"
+            if printf '%s' "$result" | grep -Eq '"active"[[:space:]]*:[[:space:]]*null'; then
+              break
+            fi
+            sleep 5
+          done
+          printf '%s' "$result" | grep -Eq '"active"[[:space:]]*:[[:space:]]*null'
+          printf '%s' "$result" | grep -q 'performance-indexers'
+          if printf '%s' "$result" | grep -Eq '"passed"[[:space:]]*:[[:space:]]*false'; then
+            echo "performance-indexers did not pass"
+            exit 1
+          fi
