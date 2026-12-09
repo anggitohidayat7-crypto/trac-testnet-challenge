@@ -1,0 +1,65 @@
+name: Trac perf
+
+on:
+  workflow_dispatch:
+    inputs:
+      indexers:
+        description: Number of indexer perf jobs to dispatch
+        required: true
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+          - "4"
+          - "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trac-perf-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare indexers
+    runs-on: ubuntu-latest
+    outputs:
+      indexers: ${{ steps.indexers.outputs.indexers }}
+    steps:
+      - id: indexers
+        env:
+          INDEXERS: ${{ inputs.indexers }}
+        run: |
+          case "$INDEXERS" in
+            1|2|3|4|5) ;;
+            *) echo "indexers must be between 1 and 5"; exit 1 ;;
+          esac
+          list=$(seq -s, 1 "$INDEXERS")
+          echo "indexers=[$list]" >> "$GITHUB_OUTPUT"
+
+  perf:
+    name: Trac perf (indexer ${{ matrix.indexer }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        indexer: ${{ fromJson(needs.prepare.outputs.indexers) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run Trac performance checks
+        env:
+          INDEXER: ${{ matrix.indexer }}
+          INDEXERS: ${{ inputs.indexers }}
+        run: |
+          echo "Dispatching indexer $INDEXER of $INDEXERS"
+          npm run test:performance
